@@ -38,10 +38,9 @@ torch::Tensor solve_lap(torch::Tensor const& cost_matrix, at::Device device) {
 
   auto dtype = cost_matrix.scalar_type();
   TORCH_CHECK(
-      dtype == at::kHalf || dtype == at::kBFloat16 ||
       dtype == at::kFloat || dtype == at::kDouble ||
       dtype == at::kInt || dtype == at::kLong,
-      "solve_lap: expected cost_matrix to have dtype Half, BFloat16, Float, Double, or any Integer type, but got ",
+      "solve_lap: expected cost_matrix dtype to be one of int32, int64, float32, float64, but got ",
       dtype
   );
 

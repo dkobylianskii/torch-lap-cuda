@@ -2,6 +2,7 @@
 #include "../include/utils.cuh"
 #include "device_utils.cuh"
 #include <cub/cub.cuh>
+#include <cuda/std/limits>
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
 
@@ -15,6 +16,18 @@ __forceinline__ __device__
 
 __device__ __constant__ int SIZE;
 __device__ __constant__ int NPROB;
+
+// cub::Max / cub::Min were removed in CCCL 3 (CUDA 13), so use local functors
+struct MaxOp
+{
+  template <typename T>
+  __device__ __forceinline__ T operator()(const T &a, const T &b) const { return a < b ? b : a; }
+};
+struct MinOp
+{
+  template <typename T>
+  __device__ __forceinline__ T operator()(const T &a, const T &b) const { return b < a ? b : a; }
+};
 
 fundef void init(GLOBAL_HANDLE<data> &gh) // with single block
 {
@@ -38,7 +51,7 @@ fundef void row_sub(GLOBAL_HANDLE<data> &gh)
 {
   for (size_t row = threadIdx.y; row < SIZE; row += blockDim.y)
   {
-    data row_min = (data)MAX_DATA;
+    data row_min = cuda::std::numeric_limits<data>::max();
     for (size_t col = threadIdx.x; col < SIZE; col += blockDim.x)
       row_min = min(row_min, gh.slack[row * SIZE + col]);
 
@@ -57,7 +70,7 @@ fundef void col_sub_and_compress_matrix(GLOBAL_HANDLE<data> &gh)
   // row_sub method can't be used as it would remove coalescing, unlike the current implementation.
   for (size_t col = threadIdx.y * blockDim.x + threadIdx.x; col < SIZE; col += N_THR)
   {
-    data col_min = (data)MAX_DATA;
+    data col_min = cuda::std::numeric_limits<data>::max();
     for (size_t row = 0; row < SIZE; row++)
       col_min = min(col_min, gh.slack[row * SIZE + col]);
     
@@ -171,8 +184,8 @@ fundef void step_4(GLOBAL_HANDLE<data> &gh, SHARED_HANDLE &sh)
         }
       }
     }
-    goto_5_flag = BlockReduce(temp_storage_goto).Reduce(goto_5_flag, cub::Max());
-    uncovered_found = BlockReduce(temp_storage_found).Reduce(uncovered_found, cub::Max());
+    goto_5_flag = BlockReduce(temp_storage_goto).Reduce(goto_5_flag, MaxOp());
+    uncovered_found = BlockReduce(temp_storage_found).Reduce(uncovered_found, MaxOp());
     if (threadIdx.x == 0 && threadIdx.y == 0) 
     {
       warp_uncovered_found = uncovered_found;
@@ -187,7 +200,7 @@ fundef void min_reduce_kernel1(GLOBAL_HANDLE<data> &gh)
   typedef cub::BlockReduce<data, 32, cub::BLOCK_REDUCE_WARP_REDUCTIONS, N_WARPS> BlockReduce;
   __shared__ typename BlockReduce::TempStorage temp_storage;
   
-  data thread_min = (data)MAX_DATA;
+  data thread_min = cuda::std::numeric_limits<data>::max();
   for (int row = threadIdx.y; row < SIZE; row += blockDim.y)
   {
     if (!gh.cover_row[row])
@@ -200,7 +213,7 @@ fundef void min_reduce_kernel1(GLOBAL_HANDLE<data> &gh)
     }
   }
 
-  thread_min = BlockReduce(temp_storage).Reduce(thread_min, cub::Min());
+  thread_min = BlockReduce(temp_storage).Reduce(thread_min, MinOp());
   if (threadIdx.x == 0 && threadIdx.y == 0)
     gh.d_min_in_mat[0] = thread_min;
 }

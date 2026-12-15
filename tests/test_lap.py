@@ -28,6 +28,38 @@ def test_solve_lap(batch_size, size, dtype, random_type):
     assert assignments.shape == (batch_size, size)
     assert assignments.dtype == torch.int64
     assert assignments.device.type == "cuda"
+    check_optimal(cost_matrix, assignments)
+
+
+def check_optimal(cost_matrix, assignments):
+    """Each assignment is a permutation with the same total cost as SciPy's."""
+    costs = cost_matrix.double().cpu().numpy()
+    assignments = assignments.cpu().numpy()
+    rows = np.arange(costs.shape[1])
+    for b in range(costs.shape[0]):
+        assert np.array_equal(np.sort(assignments[b]), rows)
+        cuda_cost = costs[b, rows, assignments[b]].sum()
+        scipy_cost = costs[b][linear_sum_assignment(costs[b])].sum()
+        np.testing.assert_allclose(cuda_cost, scipy_cost, rtol=1e-9, atol=1e-6)
+
+
+# Costs far above INT_MAX: used to slow down (int64) or hang (float32)
+@pytest.mark.parametrize(
+    "dtype, offset",
+    [(torch.int64, 10**14), (torch.float64, 1e13), (torch.float32, 1e20)],
+)
+def test_large_costs(dtype, offset):
+    torch.manual_seed(0)
+    steps = torch.randint(0, 1024, (4, 64, 64), device="cuda").double()
+    cost_matrix = (offset + steps * max(1.0, offset * 1e-6)).to(dtype)
+    check_optimal(cost_matrix, solve_lap(cost_matrix))
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.uint8])
+def test_unsupported_dtype(dtype):
+    cost_matrix = torch.ones((1, 8, 8), dtype=dtype, device="cuda")
+    with pytest.raises(RuntimeError, match="int32, int64, float32, float64"):
+        solve_lap(cost_matrix)
 
 
 def test_solve_lap_multi_device():
