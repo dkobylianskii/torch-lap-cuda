@@ -55,10 +55,10 @@ def test_large_costs(dtype, offset):
     check_optimal(cost_matrix, solve_lap(cost_matrix))
 
 
-@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.uint8])
+@pytest.mark.parametrize("dtype", [torch.uint8, torch.int16, torch.bool])
 def test_unsupported_dtype(dtype):
     cost_matrix = torch.ones((1, 8, 8), dtype=dtype, device="cuda")
-    with pytest.raises(RuntimeError, match="int32, int64, float32, float64"):
+    with pytest.raises(RuntimeError, match="int32, int64, float16, bfloat16, float32, float64"):
         solve_lap(cost_matrix)
 
 

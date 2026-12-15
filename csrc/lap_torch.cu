@@ -3,6 +3,7 @@
 #include <torch/torch.h>
 #include <pybind11/pybind11.h>
 #include <ATen/cuda/CUDAContext.h>
+#include <ATen/Dispatch_v2.h>
 #include <c10/cuda/CUDAException.h>
 #include <c10/cuda/CUDAGuard.h>
 #include "LAP/sap_kernels.cuh"
@@ -16,8 +17,9 @@ torch::Tensor solve_lap(torch::Tensor const& cost, torch::Tensor const& n_rows,
   TORCH_CHECK(cost.is_cuda(), "cost must be a CUDA tensor");
   TORCH_CHECK(cost.dim() == 3, "cost must be 3D [B, R, C]");
   auto dtype = cost.scalar_type();
-  TORCH_CHECK(dtype == at::kFloat || dtype == at::kDouble || dtype == at::kInt || dtype == at::kLong,
-              "solve_lap: expected cost dtype to be one of int32, int64, float32, float64, but got ",
+  TORCH_CHECK(dtype == at::kFloat || dtype == at::kDouble || dtype == at::kHalf || dtype == at::kBFloat16 ||
+                  dtype == at::kInt || dtype == at::kLong,
+              "solve_lap: expected cost dtype to be one of int32, int64, float16, bfloat16, float32, float64, but got ",
               dtype);
   const int64_t B = cost.size(0), R = cost.size(1), C = cost.size(2);
   TORCH_CHECK(R < (1 << 30) && C < (1 << 30), "solve_lap: matrix too large");
@@ -59,7 +61,7 @@ torch::Tensor solve_lap(torch::Tensor const& cost, torch::Tensor const& n_rows,
                                         cost.device().index()));
   const bool single = precision == 2 || (precision == 0 && fp64_ratio > 4);
 
-  AT_DISPATCH_FLOATING_TYPES_AND2(torch::kInt32, torch::kInt64, dtype, "solve_lap", [&] {
+  AT_DISPATCH_V2(dtype, "solve_lap", AT_WRAP([&] {
     auto launch = [&](auto acc_tag) {
       using A = decltype(acc_tag);
       const size_t smem = sap::shared_bytes<scalar_t, A>(M, N);
@@ -89,7 +91,8 @@ torch::Tensor solve_lap(torch::Tensor const& cost, torch::Tensor const& n_rows,
                                            order.data_ptr<int64_t>(), out.data_ptr<int64_t>());
       C10_CUDA_KERNEL_LAUNCH_CHECK();
     };
-    if constexpr (std::is_same<scalar_t, float>::value)
+    if constexpr (std::is_same<scalar_t, float>::value || std::is_same<scalar_t, at::Half>::value ||
+                  std::is_same<scalar_t, at::BFloat16>::value)
     {
       if (single) launch(float{});
       else launch(double{});
@@ -98,7 +101,7 @@ torch::Tensor solve_lap(torch::Tensor const& cost, torch::Tensor const& n_rows,
     {
       launch(typename sap::Acc<scalar_t>::type{});
     }
-  });
+  }), AT_EXPAND(AT_FLOATING_TYPES), at::kHalf, at::kBFloat16, at::kInt, at::kLong);
   return out;
 }
 

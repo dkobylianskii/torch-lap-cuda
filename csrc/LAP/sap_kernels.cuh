@@ -30,7 +30,7 @@ constexpr unsigned FULL_MASK = 0xffffffffu;
 constexpr int ASSIGNED_BIT = 1 << 30;  // in argmin keys: prefer unassigned columns
 
 // Path costs and duals are accumulated in double (float inputs) or int64 (int inputs).
-// float32 inputs can also use float accumulation (precision="single"): much faster on
+// float32/float16/bfloat16 inputs can also use float accumulation (precision="single"): faster on
 // GPUs with slow FP64 (consumer/workstation cards), but no longer exact on near-ties.
 template <typename T> struct Acc { using type = double; };
 template <> struct Acc<int32_t> { using type = int64_t; };
@@ -107,10 +107,10 @@ __device__ __forceinline__ void block_argmin(A &val, int &key, A *rv, int *rk)
   warp_argmin(val, key);
 }
 
-// Integer costs tie often: their searches take every column at the minimum distance
-// in one step (see solve_padded). Float costs keep one column per step.
+// Integer and 16-bit float costs tie often: their searches take every column at the
+// minimum distance in one step (see solve_padded). float32/64 costs keep one per step.
 template <typename scalar_t>
-constexpr bool batch_ties() { return cuda::std::is_integral<scalar_t>::value; }
+constexpr bool batch_ties() { return cuda::std::is_integral<scalar_t>::value || sizeof(scalar_t) == 2; }
 
 template <typename scalar_t, typename A>
 __host__ __device__ inline size_t shared_bytes(int M, int N)
@@ -162,6 +162,7 @@ solve_padded(const scalar_t *__restrict__ cost, const scalar_t *__restrict__ cos
 
   // Per-thread column state, k-th owned column j = tid + k * nthr.
   A v[K], d[K];
+  int pred[K];  // register copy of path[] for the tie-break in batched steps
   unsigned visited = 0, assigned = 0, valid = 0;
 #pragma unroll
   for (int k = 0; k < K; ++k)
@@ -247,7 +248,9 @@ solve_padded(const scalar_t *__restrict__ cost, const scalar_t *__restrict__ cos
             if (!((valid & ~visited) >> k & 1)) continue;
             const int j = tid + k * nthr;
             const A r = min_val + (A)row[j * sj] - ui - v[k];
-            if (r < d[k]) { d[k] = r; path[j] = ri; }
+            // Equal distances go to the lowest row, so the result does not depend on the
+            // order in which rows joined the frontier (atomicAdd): runs are reproducible.
+            if (r < d[k] || (r == d[k] && ri < pred[k])) { d[k] = r; pred[k] = ri; path[j] = ri; }
           }
         }
       }

@@ -24,7 +24,9 @@ def solve_lap(
 
     Args:
         cost_matrix (torch.Tensor): Costs [B, R, C] (or [R, C] for a single problem) on a
-            CUDA device; int32, int64, float32 or float64.
+            CUDA device; int32, int64, float16, bfloat16, float32 or float64.
+            16-bit costs are read as is (half the memory traffic) and solved exactly
+            for those values.
         n_rows, n_cols: Valid rows/columns per problem: a [B] tensor, an int for all
             problems, or None for the full size. For prefix masks use mask.sum(-1).
         device: GPU to solve on; the result is returned on the input's device.
@@ -34,7 +36,7 @@ def solve_lap(
         transposed_copy: Problems with fewer valid columns than rows are searched over
             columns. If True, a transposed copy of the costs makes those reads coalesced;
             if False they are strided (no extra memory).
-        precision: Bookkeeping precision for float32 costs. "double" is exact (same optimal
+        precision: Bookkeeping precision for float32/float16/bfloat16 costs. "double" is exact (same optimal
             cost as SciPy). "single" uses float32, which is much faster on GPUs with slow
             FP64 (consumer and workstation cards) but can pick a slightly worse assignment
             when costs nearly tie. "auto" picks "single" only on such GPUs.

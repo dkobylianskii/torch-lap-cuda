@@ -36,7 +36,7 @@ def check_against_scipy(cost, n_rows, n_cols, result, exact_pairs):
             assert np.array_equal(ref, r)
 
 
-@pytest.mark.parametrize("dtype", [torch.int32, torch.int64, torch.float32, torch.float64])
+@pytest.mark.parametrize("dtype", [torch.int32, torch.int64, torch.float16, torch.bfloat16, torch.float32, torch.float64])
 @pytest.mark.parametrize("kind", ["rand", "randn", "randint"])
 @pytest.mark.parametrize("rows, cols", [(1, 1), (7, 5), (64, 64), (100, 150), (150, 100), (257, 300)])
 @pytest.mark.parametrize("threads", [0, 32, 64])
@@ -158,3 +158,15 @@ def test_precision_modes(precision):
             assert c[b, rows_, res[b][rows_]].sum() <= c[b, r, k].sum() + 1e-4
     else:
         check_against_scipy(cost, n_rows, n_cols, result, exact_pairs=True)
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.int32])
+def test_reproducible(dtype):
+    # tie batching builds frontiers with atomics; the result must not depend on their order
+    g = torch.Generator(device="cuda").manual_seed(11)
+    cost = torch.randint(0, 8, (64, 300, 400), device="cuda", generator=g).to(dtype)
+    n_rows = torch.randint(1, 301, (64,), device="cuda", generator=g)
+    n_cols = torch.randint(1, 401, (64,), device="cuda", generator=g)
+    first = solve_lap(cost, n_rows, n_cols)
+    for _ in range(10):
+        assert torch.equal(solve_lap(cost, n_rows, n_cols), first)
