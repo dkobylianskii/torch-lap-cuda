@@ -10,17 +10,17 @@
 // Padded, rectangular batch: problem b uses cost[b, :n_rows[b], :n_cols[b]].
 // Returns [B, R] int64: the column matched to each row, or -1. Runs on the current
 // stream without host synchronization.
-torch::Tensor solve_lap_padded(torch::Tensor const& cost, torch::Tensor const& n_rows,
+torch::Tensor solve_lap(torch::Tensor const& cost, torch::Tensor const& n_rows,
                                torch::Tensor const& n_cols, int64_t threads_per_problem,
                                bool transposed_copy, int64_t precision) {
   TORCH_CHECK(cost.is_cuda(), "cost must be a CUDA tensor");
   TORCH_CHECK(cost.dim() == 3, "cost must be 3D [B, R, C]");
   auto dtype = cost.scalar_type();
   TORCH_CHECK(dtype == at::kFloat || dtype == at::kDouble || dtype == at::kInt || dtype == at::kLong,
-              "solve_lap_padded: expected cost dtype to be one of int32, int64, float32, float64, but got ",
+              "solve_lap: expected cost dtype to be one of int32, int64, float32, float64, but got ",
               dtype);
   const int64_t B = cost.size(0), R = cost.size(1), C = cost.size(2);
-  TORCH_CHECK(R < (1 << 30) && C < (1 << 30), "solve_lap_padded: matrix too large");
+  TORCH_CHECK(R < (1 << 30) && C < (1 << 30), "solve_lap: matrix too large");
   TORCH_CHECK(n_rows.dim() == 1 && n_rows.size(0) == B && n_cols.dim() == 1 && n_cols.size(0) == B,
               "n_rows and n_cols must have shape [B]");
 
@@ -49,7 +49,7 @@ torch::Tensor solve_lap_padded(torch::Tensor const& cost, torch::Tensor const& n
 
   // Each thread owns K columns (kept in registers); K is a template parameter.
   const int K = threads >= M ? 1 : threads * 2 >= M ? 2 : threads * 4 >= M ? 4 : threads * 8 >= M ? 8 : 0;
-  TORCH_CHECK(K > 0, "solve_lap_padded: max(R, C) = ", M, " is above the supported 8192");
+  TORCH_CHECK(K > 0, "solve_lap: max(R, C) = ", M, " is above the supported 8192");
 
   // float32 bookkeeping for float32 costs: precision 2 ("single") always, 0 ("auto") on GPUs
   // whose FP64 throughput is far below FP32 (consumer/workstation cards), 1 ("double") never.
@@ -59,7 +59,7 @@ torch::Tensor solve_lap_padded(torch::Tensor const& cost, torch::Tensor const& n
                                         cost.device().index()));
   const bool single = precision == 2 || (precision == 0 && fp64_ratio > 4);
 
-  AT_DISPATCH_FLOATING_TYPES_AND2(torch::kInt32, torch::kInt64, dtype, "solve_lap_padded", [&] {
+  AT_DISPATCH_FLOATING_TYPES_AND2(torch::kInt32, torch::kInt64, dtype, "solve_lap", [&] {
     auto launch = [&](auto acc_tag) {
       using A = decltype(acc_tag);
       const size_t smem = sap::shared_bytes<scalar_t, A>(M, N);
@@ -71,12 +71,12 @@ torch::Tensor solve_lap_padded(torch::Tensor const& cost, torch::Tensor const& n
       C10_CUDA_CHECK(cudaDeviceGetAttribute(&max_smem, cudaDevAttrMaxSharedMemoryPerBlockOptin,
                                             cost.device().index()));
       TORCH_CHECK(smem + 64 * (sizeof(A) + sizeof(int)) <= (size_t)max_smem,
-                  "solve_lap_padded: problem too large for shared memory (max(R, C) = ", M, ")");
+                  "solve_lap: problem too large for shared memory (max(R, C) = ", M, ")");
       if (smem > 48 * 1024)
         C10_CUDA_CHECK(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem));
       if (transposed_copy)
       {
-        TORCH_CHECK(B <= 65535 && (R + 31) / 32 <= 65535, "solve_lap_padded: batch too large for transposed_copy");
+        TORCH_CHECK(B <= 65535 && (R + 31) / 32 <= 65535, "solve_lap: batch too large for transposed_copy");
         const dim3 grid((unsigned)((C + 31) / 32), (unsigned)((R + 31) / 32), (unsigned)B);
         sap::transpose_valid<scalar_t><<<grid, dim3(32, 8), 0, stream>>>(
             c.data_ptr<scalar_t>(), cT.data_ptr<scalar_t>(), (int)R, (int)C, nr.data_ptr<int64_t>(),
@@ -103,7 +103,7 @@ torch::Tensor solve_lap_padded(torch::Tensor const& cost, torch::Tensor const& n
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
-  m.def("solve_lap_padded", &solve_lap_padded,
+  m.def("solve_lap", &solve_lap,
         "Exact LAP for a batch of padded rectangular cost matrices (shortest augmenting path)",
         pybind11::arg("cost"), pybind11::arg("n_rows"), pybind11::arg("n_cols"),
         pybind11::arg("threads_per_problem") = 0, pybind11::arg("transposed_copy") = true,

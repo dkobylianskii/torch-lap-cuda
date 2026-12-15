@@ -35,7 +35,7 @@ import numpy as np
 import torch
 from scipy.optimize import linear_sum_assignment
 
-from torch_lap_cuda import solve_lap_padded
+from torch_lap_cuda import solve_lap
 
 try:  # optional reference: https://github.com/ivan-chai/torch-linear-assignment
     from torch_linear_assignment import _triton as tla_triton
@@ -44,7 +44,7 @@ except ImportError:
 
 METHODS = {}
 POOL = None  # thread pool for scipy_mt, created in main()
-PRECISION = "auto"  # solve_lap_padded precision, set in main()
+PRECISION = "auto"  # solve_lap precision, set in main()
 
 
 def method(name):
@@ -132,7 +132,7 @@ def mask_result(cols, n_rows, n_cols):
 @method("cuda_sap")
 def cuda_sap(cost, n_rows, n_cols):
     """Native padded solver: shortest augmenting path, one CUDA block per problem."""
-    return solve_lap_padded(cost, n_rows, n_cols, precision=PRECISION)
+    return solve_lap(cost, n_rows, n_cols, precision=PRECISION)
 
 
 if tla_triton is not None:
@@ -247,7 +247,7 @@ def main():
     p.add_argument("--methods", nargs="+", default=list(METHODS), choices=list(METHODS))
     p.add_argument("--baseline", default="scipy_mt", help="method that speedups are relative to")
     p.add_argument("--precision", default="auto", choices=["auto", "double", "single"],
-                   help="solve_lap_padded precision for float32 costs")
+                   help="solve_lap precision for float32 costs")
     p.add_argument("--threads", type=int, default=min(8, os.cpu_count()), help="scipy_mt threads")
     p.add_argument("--warmup", type=int, default=1)
     p.add_argument("--repeats", type=int, default=5)

@@ -78,8 +78,7 @@ def test_solve_lap_multi_device():
 def test_batch_unsqueeze():
     # Test with a 2D tensor to ensure it gets unsqueezed correctly
     cost_matrix = torch.rand((256, 256), dtype=torch.float32, device="cuda")
-    with pytest.warns(UserWarning):
-        assignments = solve_lap(cost_matrix)
+    assignments = solve_lap(cost_matrix)
 
     assert assignments.shape == torch.Size([256])
     assert assignments.dtype == torch.int64
@@ -96,10 +95,14 @@ def test_invalid_input():
     with pytest.raises(ValueError):
         solve_lap(cost_matrix)
 
-    # Test with a non-square matrix
-    cost_matrix = torch.rand((256, 512), dtype=torch.float32, device="cuda")
+    # Test with a 4D tensor
+    cost_matrix = torch.rand((2, 2, 16, 16), dtype=torch.float32, device="cuda")
     with pytest.raises(ValueError):
         solve_lap(cost_matrix)
+
+    # Test with an unknown precision
+    with pytest.raises(ValueError):
+        solve_lap(torch.rand((16, 16), device="cuda"), precision="half")
 
 
 def test_match_equivalence():
@@ -143,8 +146,7 @@ def test_solver_with_target_padding(scale):
         cost_tensor_[:, n_valid_objects:] = (
             max(0, cost_tensor_.max()) + 2
         )  # Set padding costs
-        with pytest.warns(UserWarning):
-            col_idx_cuda = solve_lap(cost_tensor_.cuda()).cpu().numpy()
+        col_idx_cuda = solve_lap(cost_tensor_.cuda()).cpu().numpy()
         row_idx_cuda = np.arange(n_objects)
         row_idx_cuda = row_idx_cuda[col_idx_cuda < n_valid_objects]
         col_idx_cuda = col_idx_cuda[col_idx_cuda < n_valid_objects]

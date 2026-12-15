@@ -3,7 +3,7 @@ import pytest
 import torch
 from scipy.optimize import linear_sum_assignment
 
-from torch_lap_cuda import assignment_to_permutation, solve_lap_padded
+from torch_lap_cuda import assignment_to_permutation, solve_lap
 
 
 def make_costs(batch, rows, cols, dtype, kind, seed=0):
@@ -46,7 +46,7 @@ def test_padded_random(dtype, kind, rows, cols, threads):
     n_rows = torch.randint(1, rows + 1, (batch,), device="cuda", generator=g)
     n_cols = torch.randint(1, cols + 1, (batch,), device="cuda", generator=g)
     cost = make_costs(batch, rows, cols, dtype, kind)
-    result = solve_lap_padded(cost, n_rows, n_cols, threads_per_problem=threads)
+    result = solve_lap(cost, n_rows, n_cols, threads_per_problem=threads)
     assert result.shape == (batch, rows) and result.dtype == torch.int64
     exact = kind != "randint" and dtype in (torch.float32, torch.float64)
     check_against_scipy(cost, n_rows, n_cols, result, exact_pairs=exact)
@@ -59,11 +59,11 @@ def test_padding_is_never_read(pad):
     n_rows = torch.randint(1, rows + 1, (batch,), device="cuda", generator=g)
     n_cols = torch.randint(1, cols + 1, (batch,), device="cuda", generator=g)
     cost = make_costs(batch, rows, cols, torch.float32, "randn")
-    clean = solve_lap_padded(cost, n_rows, n_cols)
+    clean = solve_lap(cost, n_rows, n_cols)
     r = torch.arange(rows, device="cuda")[None, :, None] < n_rows[:, None, None]
     c = torch.arange(cols, device="cuda")[None, None, :] < n_cols[:, None, None]
     poisoned = cost.masked_fill(~(r & c), pad)
-    assert torch.equal(solve_lap_padded(poisoned, n_rows, n_cols), clean)
+    assert torch.equal(solve_lap(poisoned, n_rows, n_cols), clean)
     check_against_scipy(cost, n_rows, n_cols, clean, exact_pairs=True)
 
 
@@ -71,7 +71,7 @@ def test_edge_sizes():
     cost = torch.randn(6, 10, 12, device="cuda")
     n_rows = torch.tensor([0, 10, 1, 10, 3, 10], device="cuda")
     n_cols = torch.tensor([5, 0, 12, 1, 12, 12], device="cuda")
-    result = solve_lap_padded(cost, n_rows, n_cols)
+    result = solve_lap(cost, n_rows, n_cols)
     assert (result[0] == -1).all() and (result[1] == -1).all()
     check_against_scipy(cost, n_rows, n_cols, result, exact_pairs=True)
 
@@ -80,35 +80,35 @@ def test_constant_costs():
     cost = torch.ones(4, 50, 80, device="cuda")
     n_rows = torch.tensor([50, 20, 50, 1], device="cuda")
     n_cols = torch.tensor([80, 80, 30, 1], device="cuda")
-    check_against_scipy(cost, n_rows, n_cols, solve_lap_padded(cost, n_rows, n_cols), exact_pairs=False)
+    check_against_scipy(cost, n_rows, n_cols, solve_lap(cost, n_rows, n_cols), exact_pairs=False)
 
 
 def test_defaults_and_2d():
     cost = torch.randn(30, 40, device="cuda")
-    result = solve_lap_padded(cost)
+    result = solve_lap(cost)
     assert result.shape == (30,)
     _, ref_cols = linear_sum_assignment(cost.cpu().numpy())
     assert np.array_equal(result.cpu().numpy(), ref_cols)
     batch = torch.randn(3, 30, 40, device="cuda")
-    assert torch.equal(solve_lap_padded(batch, 20, 40)[:, 20:], torch.full((3, 10), -1, device="cuda"))
+    assert torch.equal(solve_lap(batch, 20, 40)[:, 20:], torch.full((3, 10), -1, device="cuda"))
 
 
 def test_large_values():
     # far above INT_MAX / float32 precision of small differences relative to an offset
     cost = (1e12 + torch.randint(0, 1000, (8, 64, 96), device="cuda")).to(torch.int64)
     n = torch.full((8,), 64, device="cuda")
-    check_against_scipy(cost, n, torch.full((8,), 96, device="cuda"), solve_lap_padded(cost, n, 96), exact_pairs=False)
+    check_against_scipy(cost, n, torch.full((8,), 96, device="cuda"), solve_lap(cost, n, 96), exact_pairs=False)
 
 
 def test_no_host_sync():
     cost = torch.randn(256, 150, 150, device="cuda")
     n_rows = torch.full((256,), 150, device="cuda")
     n_cols = torch.randint(15, 150, (256,), device="cuda")
-    solve_lap_padded(cost, n_rows, n_cols)  # warm up
+    solve_lap(cost, n_rows, n_cols)  # warm up
     torch.cuda.synchronize()
     torch.cuda.set_sync_debug_mode("error")
     try:
-        solve_lap_padded(cost, n_rows, n_cols)
+        solve_lap(cost, n_rows, n_cols)
     finally:
         torch.cuda.set_sync_debug_mode("default")
 
@@ -118,7 +118,7 @@ def test_permutation_matches_reference_matcher():
     batch, queries, targets = 64, 150, 150
     cost = torch.randn(batch, queries, targets, device="cuda")
     n_t = torch.randint(1, queries, (batch,), device="cuda")
-    perm = assignment_to_permutation(solve_lap_padded(cost, queries, n_t), targets)
+    perm = assignment_to_permutation(solve_lap(cost, queries, n_t), targets)
     c = cost.cpu().numpy()
     for b, nt in enumerate(n_t.tolist()):
         _, pred = linear_sum_assignment(c[b, :, :nt].T)
@@ -135,7 +135,7 @@ def test_integer_ties_large(dtype, high):
         cost = torch.randint(0, high, (48, 300, 512), device="cuda", generator=g).to(dtype)
         n_rows = torch.randint(1, 301, (48,), device="cuda", generator=g)
         n_cols = torch.randint(1, 513, (48,), device="cuda", generator=g)
-        result = solve_lap_padded(cost, n_rows, n_cols)
+        result = solve_lap(cost, n_rows, n_cols)
         check_against_scipy(cost, n_rows, n_cols, result, exact_pairs=False)
 
 
@@ -147,7 +147,7 @@ def test_precision_modes(precision):
     n_rows = torch.randint(1, rows + 1, (batch,), device="cuda", generator=g)
     n_cols = torch.randint(1, cols + 1, (batch,), device="cuda", generator=g)
     cost = make_costs(batch, rows, cols, torch.float32, "randn")
-    result = solve_lap_padded(cost, n_rows, n_cols, precision=precision)
+    result = solve_lap(cost, n_rows, n_cols, precision=precision)
     if precision == "single":
         c = cost.double().cpu().numpy()
         res = result.cpu().numpy()

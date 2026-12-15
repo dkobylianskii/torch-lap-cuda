@@ -14,7 +14,7 @@
 
 A fast CUDA implementation of the Linear Assignment Problem (LAP) solver for PyTorch, for batches of cost matrices that stay on the GPU.
 
-The solver is an exact, batched shortest augmenting path algorithm: the algorithm behind `scipy.optimize.linear_sum_assignment` (D. F. Crouse, "On implementing 2D rectangular assignment algorithms", IEEE Transactions on Aerospace and Electronic Systems, 2016), with one CUDA block per problem. It handles **padded and rectangular** cost matrices (`solve_lap_padded`) as well as plain square ones (`solve_lap`).
+The solver is an exact, batched shortest augmenting path algorithm: the algorithm behind `scipy.optimize.linear_sum_assignment` (D. F. Crouse, "On implementing 2D rectangular assignment algorithms", IEEE Transactions on Aerospace and Electronic Systems, 2016), with one CUDA block per problem. One function, `solve_lap`, handles square, rectangular and **padded** cost matrices.
 
 ## Features
 
@@ -90,20 +90,20 @@ assignments = solve_lap(cost_matrix, device="cuda:1")  # assignments will be on 
 
 ## Padded and rectangular problems
 
-`solve_lap_padded` solves a batch of problems stored in one padded tensor `[B, R, C]`. Problem `b` uses only the block `cost[b, :n_rows[b], :n_cols[b]]`. Values outside that block are never read, so the padding can hold anything, including `NaN`. When a block is not square, `min(n_rows[b], n_cols[b])` pairs are matched, as in SciPy.
+With `n_rows` / `n_cols`, `solve_lap` solves a batch of problems stored in one padded tensor `[B, R, C]`. Problem `b` uses only the block `cost[b, :n_rows[b], :n_cols[b]]`. Values outside that block are never read, so the padding can hold anything, including `NaN`. When a block is not square, `min(n_rows[b], n_cols[b])` pairs are matched, as in SciPy.
 
 The result is a `[B, R]` tensor of column indices, with `-1` for padded rows and for rows left unmatched.
 
 ```python
 import torch
-from torch_lap_cuda import solve_lap_padded
+from torch_lap_cuda import solve_lap
 
 B, R, C = 64, 100, 150
 cost = torch.randn(B, R, C, device="cuda")
 n_rows = torch.randint(1, R + 1, (B,), device="cuda")  # valid rows per problem
 n_cols = torch.randint(1, C + 1, (B,), device="cuda")  # valid columns per problem
 
-assignment = solve_lap_padded(cost, n_rows, n_cols)  # [B, R], int64
+assignment = solve_lap(cost, n_rows, n_cols)  # [B, R], int64
 
 # Matched (row, column) pairs of problem 0
 rows = torch.nonzero(assignment[0] >= 0).squeeze(1)
@@ -115,7 +115,7 @@ The sizes can be `[B]` tensors, a single `int` for every problem, or `None` for 
 ```python
 query_valid = torch.ones(B, R, dtype=torch.bool, device="cuda")
 target_valid = torch.arange(C, device="cuda") < n_cols[:, None]  # [B, C], valid entries first
-assignment = solve_lap_padded(cost, query_valid.sum(-1), target_valid.sum(-1))
+assignment = solve_lap(cost, query_valid.sum(-1), target_valid.sum(-1))
 ```
 
 ### Matching predictions to targets
@@ -123,13 +123,13 @@ assignment = solve_lap_padded(cost, query_valid.sum(-1), target_valid.sum(-1))
 DETR/MaskFormer-style losses match a fixed set of predictions (queries) to a padded set of targets, and then reorder the predictions so that prediction `i` lines up with target `i`. `assignment_to_permutation` builds that ordering on the GPU. Position `i` holds the prediction matched to target `i`, and the unmatched predictions follow in ascending order:
 
 ```python
-from torch_lap_cuda import solve_lap_padded, assignment_to_permutation
+from torch_lap_cuda import solve_lap, assignment_to_permutation
 
 num_queries, max_targets = 150, 150
 costs = torch.rand(B, num_queries, max_targets, device="cuda")  # [batch, prediction, target]
 n_targets = torch.randint(1, num_queries, (B,), device="cuda")   # n_targets <= num_queries
 
-assignment = solve_lap_padded(costs, num_queries, n_targets)
+assignment = solve_lap(costs, num_queries, n_targets)
 perm = assignment_to_permutation(assignment, max_targets)        # [B, num_queries]
 
 pred_logits = torch.randn(B, num_queries, 6, device="cuda")
@@ -150,8 +150,7 @@ Matching several decoder layers at once is just a bigger batch: stack the costs 
 ## Input Requirements
 
 - Cost matrices must be on a CUDA device
-- `solve_lap`: input can be either 2D (N x N) or 3D (batch_size x N x N), and matrices must be square
-- `solve_lap_padded`: input can be 2D (R x C) or 3D (B x R x C), with per-problem valid sizes
+- Input can be 2D (R x C, a single problem) or 3D (B x R x C), square or rectangular, with optional per-problem valid sizes
 - Supports single and double precision types: `torch.int32, torch.int64, torch.float32, torch.float64`
 
 ## Benchmarks
@@ -163,7 +162,7 @@ Measured on an NVIDIA A100-SXM4-80GB (CUDA 13.2, PyTorch 2.9.1).
 - **Problems:** every row is valid; the valid columns per problem are drawn at random (10–99% for 150 × 150, 25–100% for 512 × 512).
 - **Timing:** end to end, from GPU tensors in to a GPU tensor out, so SciPy includes its CPU copies. All results have SciPy's optimal cost.
 
-| Batch of padded problems | SciPy, 16 threads | [torch-linear-assignment](https://github.com/ivan-chai/torch-linear-assignment) | `solve_lap_padded` |
+| Batch of padded problems | SciPy, 16 threads | [torch-linear-assignment](https://github.com/ivan-chai/torch-linear-assignment) | `solve_lap` |
 |---|---|---|---|
 | 2560 × 150 × 150 | 127 ms | 10.3 ms | **1.4 ms** |
 | 16 × 512 × 512 | 11.5 ms | 29.1 ms | **2.9 ms** |
