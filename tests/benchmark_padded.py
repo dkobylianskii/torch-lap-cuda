@@ -44,6 +44,7 @@ except ImportError:
 
 METHODS = {}
 POOL = None  # thread pool for scipy_mt, created in main()
+PRECISION = "auto"  # solve_lap_padded precision, set in main()
 
 
 def method(name):
@@ -131,7 +132,7 @@ def mask_result(cols, n_rows, n_cols):
 @method("cuda_sap")
 def cuda_sap(cost, n_rows, n_cols):
     """Native padded solver: shortest augmenting path, one CUDA block per problem."""
-    return solve_lap_padded(cost, n_rows, n_cols)
+    return solve_lap_padded(cost, n_rows, n_cols, precision=PRECISION)
 
 
 if tla_triton is not None:
@@ -245,6 +246,8 @@ def main():
                    help="values in the padded region (nan: float dtypes only)")
     p.add_argument("--methods", nargs="+", default=list(METHODS), choices=list(METHODS))
     p.add_argument("--baseline", default="scipy_mt", help="method that speedups are relative to")
+    p.add_argument("--precision", default="auto", choices=["auto", "double", "single"],
+                   help="solve_lap_padded precision for float32 costs")
     p.add_argument("--threads", type=int, default=min(8, os.cpu_count()), help="scipy_mt threads")
     p.add_argument("--warmup", type=int, default=1)
     p.add_argument("--repeats", type=int, default=5)
@@ -257,8 +260,9 @@ def main():
     p.add_argument("--out", help="append results to this CSV file")
     args = p.parse_args()
 
-    global POOL
+    global POOL, PRECISION
     POOL = ThreadPoolExecutor(args.threads)
+    PRECISION = args.precision
     gpu = torch.cuda.get_device_name()
     print(f"GPU: {gpu} | torch {torch.__version__} | scipy_mt threads: {args.threads}")
     latency = kernel_latency_ms()

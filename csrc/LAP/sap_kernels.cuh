@@ -30,6 +30,8 @@ constexpr unsigned FULL_MASK = 0xffffffffu;
 constexpr int ASSIGNED_BIT = 1 << 30;  // in argmin keys: prefer unassigned columns
 
 // Path costs and duals are accumulated in double (float inputs) or int64 (int inputs).
+// float32 inputs can also use float accumulation (precision="single"): much faster on
+// GPUs with slow FP64 (consumer/workstation cards), but no longer exact on near-ties.
 template <typename T> struct Acc { using type = double; };
 template <> struct Acc<int32_t> { using type = int64_t; };
 template <> struct Acc<int64_t> { using type = int64_t; };
@@ -48,11 +50,21 @@ __device__ __forceinline__ uint64_t to_ordered(double x)
   return (b >> 63) ? ~b : (b | 0x8000000000000000ull);
 }
 __device__ __forceinline__ uint64_t to_ordered(int64_t x) { return (uint64_t)x ^ 0x8000000000000000ull; }
+__device__ __forceinline__ uint64_t to_ordered(float x)
+{
+  const uint32_t b = (uint32_t)__float_as_int(x);
+  return (uint64_t)((b >> 31) ? ~b : (b | 0x80000000u)) << 32;
+}
 __device__ __forceinline__ void from_ordered(uint64_t k, double &x)
 {
   x = __longlong_as_double((long long)((k >> 63) ? (k & 0x7fffffffffffffffull) : ~k));
 }
 __device__ __forceinline__ void from_ordered(uint64_t k, int64_t &x) { x = (int64_t)(k ^ 0x8000000000000000ull); }
+__device__ __forceinline__ void from_ordered(uint64_t k, float &x)
+{
+  const uint32_t o = (uint32_t)(k >> 32);
+  x = __int_as_float((int)((o >> 31) ? (o & 0x7fffffffu) : ~o));
+}
 
 // Lexicographic min of (val, key >= 0) over the warp. On sm_80+ three redux.sync
 // instructions: high word, low word, then key among the lanes that hold the minimum.
@@ -115,14 +127,14 @@ __host__ __device__ inline size_t shared_bytes(int M, int N)
 //        nullptr: transposed problems then read cost with a stride (no copy).
 // order: problem index for each block (largest problems first, to shorten the tail).
 // out:   [B, R]; out[b, r] = column matched to row r, or -1 (padded or unmatched row).
+// A:     accumulation type for path costs and duals (see Acc).
 // K:     columns per thread; blockDim.x * K must cover max(R, C).
-template <typename scalar_t, int K>
+template <typename scalar_t, typename A, int K>
 __global__ void __launch_bounds__(1024, SAP_MIN_BLOCKS_1024)
 solve_padded(const scalar_t *__restrict__ cost, const scalar_t *__restrict__ costT, int R, int C,
              const int64_t *__restrict__ n_rows, const int64_t *__restrict__ n_cols,
              const int64_t *__restrict__ order, int64_t *__restrict__ out)
 {
-  using A = typename Acc<scalar_t>::type;
   const A INF = inf<A>();
   const int M = max(R, C), N = min(R, C);
 

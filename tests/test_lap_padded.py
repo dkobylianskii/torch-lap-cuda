@@ -137,3 +137,24 @@ def test_integer_ties_large(dtype, high):
         n_cols = torch.randint(1, 513, (48,), device="cuda", generator=g)
         result = solve_lap_padded(cost, n_rows, n_cols)
         check_against_scipy(cost, n_rows, n_cols, result, exact_pairs=False)
+
+
+@pytest.mark.parametrize("precision", ["single", "double", "auto"])
+def test_precision_modes(precision):
+    # "single" may differ from the optimum by rounding only; double must be exact
+    batch, rows, cols = 64, 150, 200
+    g = torch.Generator(device="cuda").manual_seed(5)
+    n_rows = torch.randint(1, rows + 1, (batch,), device="cuda", generator=g)
+    n_cols = torch.randint(1, cols + 1, (batch,), device="cuda", generator=g)
+    cost = make_costs(batch, rows, cols, torch.float32, "randn")
+    result = solve_lap_padded(cost, n_rows, n_cols, precision=precision)
+    if precision == "single":
+        c = cost.double().cpu().numpy()
+        res = result.cpu().numpy()
+        for b, (nr, nc) in enumerate(zip(n_rows.tolist(), n_cols.tolist())):
+            rows_ = np.flatnonzero(res[b] >= 0)
+            assert len(np.unique(res[b][rows_])) == len(rows_) == min(nr, nc)
+            r, k = linear_sum_assignment(c[b, :nr, :nc])
+            assert c[b, rows_, res[b][rows_]].sum() <= c[b, r, k].sum() + 1e-4
+    else:
+        check_against_scipy(cost, n_rows, n_cols, result, exact_pairs=True)

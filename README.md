@@ -142,8 +142,9 @@ Matching several decoder layers at once is just a bigger batch: stack the costs 
 
 - `threads_per_problem` (default `0`, automatic): CUDA threads per problem, a multiple of 32. The default (about one thread per column) was the fastest in our tests.
 - `transposed_copy` (default `True`): problems with fewer valid columns than rows are searched over their columns. The solver first copies those valid blocks transposed so that reads are coalesced. `False` skips the copy and reads with a stride, which saves memory but is slower.
+- `precision` (default `"auto"`), for float32 costs: `"double"` keeps the solver's bookkeeping in double precision and is exact. `"single"` uses float32, which is much faster on GPUs with slow FP64 (consumer and workstation cards such as Titan RTX, RTX 30/40, A6000, L4). It can pick a slightly worse assignment when costs nearly tie. `"auto"` uses `"single"` only on such GPUs and `"double"` on A100/H100-class GPUs.
 - `max(R, C)` can be at most 8192.
-- Float costs are accumulated in double precision and integer costs in int64, so results are exact.
+- float64 costs always use double precision and integer costs int64, so those results are exact.
 - If a valid block has no finite assignment (for example a row of `inf`), that problem returns `-1` for every row. `NaN` and `-inf` inside a valid block are not supported.
 
 ## Input Requirements

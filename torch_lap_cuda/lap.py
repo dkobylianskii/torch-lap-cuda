@@ -51,6 +51,7 @@ def solve_lap_padded(
     n_cols: Union[torch.Tensor, int, None] = None,
     threads_per_problem: int = 0,
     transposed_copy: bool = True,
+    precision: str = "auto",
 ) -> torch.Tensor:
     """
     Solve a batch of padded, possibly rectangular, linear assignment problems exactly.
@@ -70,6 +71,11 @@ def solve_lap_padded(
         transposed_copy: Problems with fewer valid columns than rows are searched over
             columns. If True, a transposed copy of the costs makes those reads coalesced;
             if False they are strided (no extra memory).
+        precision: Bookkeeping precision for float32 costs. "double" is exact (same optimal
+            cost as SciPy). "single" uses float32, which is much faster on GPUs with slow
+            FP64 (consumer and workstation cards) but can pick a slightly worse assignment
+            when costs nearly tie. "auto" picks "single" only on such GPUs.
+            float64 costs always use double, integer costs int64.
 
     Returns:
         torch.Tensor: [B, R] (or [R]) int64; the column assigned to each row, or -1 for
@@ -94,7 +100,8 @@ def solve_lap_padded(
         return n.reshape(B)
 
     assignments = torch_lap_cuda_lib.solve_lap_padded(
-        cost_matrix, sizes(n_rows, R), sizes(n_cols, C), threads_per_problem, transposed_copy
+        cost_matrix, sizes(n_rows, R), sizes(n_cols, C), threads_per_problem, transposed_copy,
+        {"auto": 0, "double": 1, "single": 2}[precision],
     )
     return assignments.squeeze(0) if squeeze else assignments
 
