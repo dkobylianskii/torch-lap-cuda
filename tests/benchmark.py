@@ -1,3 +1,4 @@
+import os
 import time
 
 import torch
@@ -178,6 +179,7 @@ def main():
                 ax_idx += 1
         # Adjust layout
         fig.tight_layout()
+        os.makedirs("figs", exist_ok=True)
         fig.savefig(f"figs/benchmark_{name}.png", dpi=300, bbox_inches="tight")
         plt.close(fig)
         # Print results table

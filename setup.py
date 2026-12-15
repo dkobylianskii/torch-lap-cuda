@@ -80,9 +80,9 @@ check_if_cuda_home_none("torch_lap_cuda")
 nvcc_flags = []
 
 _, bare_metal_version = get_cuda_bare_metal_version(CUDA_HOME)
-if bare_metal_version < Version("10.0"):
+if bare_metal_version < Version("11.0"):
     raise RuntimeError(
-        "torch_lap_cuda is only supported on CUDA 10.0 and above.  "
+        "torch_lap_cuda is only supported on CUDA 11.0 and above.  "
         "Note: make sure nvcc has a supported version by running nvcc -V."
     )
 
@@ -125,9 +125,8 @@ ext_modules.append(
             ),
         },
         include_dirs=[
-            Path(this_dir) / "csrc" / "include",
+            Path(this_dir) / "csrc",
         ],
-        extra_link_args=['-lcuda'],
     )
 )
 
@@ -158,7 +157,7 @@ setup(
     ),
     author="Dmitrii Kobylianskii, Clinton Ansun Mo",
     author_email="kobad2@gmail.com, clinton.mo@weblab.t.u-tokyo.ac.jp",
-    description="PyTorch wrapper for HyLAC CUDA library for solving linear assignment problems.",
+    description="Exact batched GPU linear assignment solver for PyTorch, for padded and rectangular cost matrices.",
     long_description=long_description,
     long_description_content_type="text/markdown",
     classifiers=[

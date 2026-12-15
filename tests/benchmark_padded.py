@@ -35,7 +35,7 @@ import numpy as np
 import torch
 from scipy.optimize import linear_sum_assignment
 
-from torch_lap_cuda import solve_lap, solve_lap_padded
+from torch_lap_cuda import solve_lap_padded
 
 try:  # optional reference: https://github.com/ivan-chai/torch-linear-assignment
     from torch_linear_assignment import _triton as tla_triton
@@ -109,21 +109,6 @@ def scipy_loop(cost, n_rows, n_cols):
 def scipy_mt(cost, n_rows, n_cols):
     """As scipy, with the samples spread over a thread pool."""
     return scipy_batch(cost, n_rows, n_cols, POOL.map)
-
-
-@method("cuda_pad")
-def cuda_pad(cost, n_rows, n_cols):
-    """Current GPU solver: pad each sample to a square matrix with a constant cost.
-
-    A constant above every valid cost makes the solver match min(n_rows, n_cols) valid
-    pairs, and those pairs are an optimal assignment of the valid block.
-    """
-    B, R, C = cost.shape
-    S = max(R, C)
-    square = cost.new_zeros((B, S, S))
-    square[:, :R, :C] = cost
-    cols = solve_lap(fill_padding(square, n_rows, n_cols))[:, :R]
-    return mask_result(cols, n_rows, n_cols)
 
 
 def fill_padding(cost, n_rows, n_cols):

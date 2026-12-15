@@ -9,8 +9,7 @@ def solve_lap(cost_matrix: torch.Tensor, device: Union[torch.device, str, int] =
     """
     Solve a batch of square Linear Assignment Problems on the GPU.
 
-    Floating-point costs are solved with the shortest augmenting path solver
-    (solve_lap_padded), integer costs with the HyLAC Hungarian solver.
+    A convenience wrapper around solve_lap_padded for full square matrices.
 
     Args:
         cost_matrix (torch.Tensor): A square matrix of costs (BxNxN) on GPU.
@@ -39,14 +38,9 @@ def solve_lap(cost_matrix: torch.Tensor, device: Union[torch.device, str, int] =
     if device is None:
         device = cost_matrix.device
 
-    if cost_matrix.is_floating_point():
-        solve_device = torch.device(device)
-        local = cost_matrix.to(solve_device)
-        with torch.cuda.device(solve_device):
-            assignments = solve_lap_padded(local).to(cost_matrix.device)
-    else:
-        assignments = torch_lap_cuda_lib.solve_lap(cost_matrix, torch.device(device))
-    assignments = assignments.long()
+    solve_device = torch.device(device)
+    with torch.cuda.device(solve_device):
+        assignments = solve_lap_padded(cost_matrix.to(solve_device)).to(cost_matrix.device)
     return assignments.squeeze(0) if squeeze_ else assignments
 
 
