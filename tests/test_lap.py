@@ -28,6 +28,38 @@ def test_solve_lap(batch_size, size, dtype, random_type):
     assert assignments.shape == (batch_size, size)
     assert assignments.dtype == torch.int64
     assert assignments.device.type == "cuda"
+    check_optimal(cost_matrix, assignments)
+
+
+def check_optimal(cost_matrix, assignments):
+    """Each assignment is a permutation with the same total cost as SciPy's."""
+    costs = cost_matrix.double().cpu().numpy()
+    assignments = assignments.cpu().numpy()
+    rows = np.arange(costs.shape[1])
+    for b in range(costs.shape[0]):
+        assert np.array_equal(np.sort(assignments[b]), rows)
+        cuda_cost = costs[b, rows, assignments[b]].sum()
+        scipy_cost = costs[b][linear_sum_assignment(costs[b])].sum()
+        np.testing.assert_allclose(cuda_cost, scipy_cost, rtol=1e-9, atol=1e-6)
+
+
+# Costs far above INT_MAX: used to slow down (int64) or hang (float32)
+@pytest.mark.parametrize(
+    "dtype, offset",
+    [(torch.int64, 10**14), (torch.float64, 1e13), (torch.float32, 1e20)],
+)
+def test_large_costs(dtype, offset):
+    torch.manual_seed(0)
+    steps = torch.randint(0, 1024, (4, 64, 64), device="cuda").double()
+    cost_matrix = (offset + steps * max(1.0, offset * 1e-6)).to(dtype)
+    check_optimal(cost_matrix, solve_lap(cost_matrix))
+
+
+@pytest.mark.parametrize("dtype", [torch.uint8, torch.int16, torch.bool])
+def test_unsupported_dtype(dtype):
+    cost_matrix = torch.ones((1, 8, 8), dtype=dtype, device="cuda")
+    with pytest.raises(RuntimeError, match="int32, int64, float16, bfloat16, float32, float64"):
+        solve_lap(cost_matrix)
 
 
 def test_solve_lap_multi_device():
@@ -46,8 +78,7 @@ def test_solve_lap_multi_device():
 def test_batch_unsqueeze():
     # Test with a 2D tensor to ensure it gets unsqueezed correctly
     cost_matrix = torch.rand((256, 256), dtype=torch.float32, device="cuda")
-    with pytest.warns(UserWarning):
-        assignments = solve_lap(cost_matrix)
+    assignments = solve_lap(cost_matrix)
 
     assert assignments.shape == torch.Size([256])
     assert assignments.dtype == torch.int64
@@ -64,10 +95,14 @@ def test_invalid_input():
     with pytest.raises(ValueError):
         solve_lap(cost_matrix)
 
-    # Test with a non-square matrix
-    cost_matrix = torch.rand((256, 512), dtype=torch.float32, device="cuda")
+    # Test with a 4D tensor
+    cost_matrix = torch.rand((2, 2, 16, 16), dtype=torch.float32, device="cuda")
     with pytest.raises(ValueError):
         solve_lap(cost_matrix)
+
+    # Test with an unknown precision
+    with pytest.raises(ValueError):
+        solve_lap(torch.rand((16, 16), device="cuda"), precision="half")
 
 
 def test_match_equivalence():
@@ -111,8 +146,7 @@ def test_solver_with_target_padding(scale):
         cost_tensor_[:, n_valid_objects:] = (
             max(0, cost_tensor_.max()) + 2
         )  # Set padding costs
-        with pytest.warns(UserWarning):
-            col_idx_cuda = solve_lap(cost_tensor_.cuda()).cpu().numpy()
+        col_idx_cuda = solve_lap(cost_tensor_.cuda()).cpu().numpy()
         row_idx_cuda = np.arange(n_objects)
         row_idx_cuda = row_idx_cuda[col_idx_cuda < n_valid_objects]
         col_idx_cuda = col_idx_cuda[col_idx_cuda < n_valid_objects]
