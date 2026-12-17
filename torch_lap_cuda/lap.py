@@ -36,8 +36,8 @@ def solve_lap(
         transposed_copy: Problems with fewer valid columns than rows are searched over
             columns. If True, a transposed copy of the costs makes those reads coalesced;
             if False they are strided (no extra memory).
-        precision: Bookkeeping precision for float32/float16/bfloat16 costs. "double" is exact (same optimal
-            cost as SciPy). "single" uses float32, which is much faster on GPUs with slow
+        precision: Bookkeeping precision for float32/float16/bfloat16 costs. "double" is
+            exact (same optimal cost as SciPy). "single" uses float32, which is much faster on GPUs with slow
             FP64 (consumer and workstation cards) but can pick a slightly worse assignment
             when costs nearly tie. "auto" picks "single" only on such GPUs.
             float64 costs always use double, integer costs int64.
@@ -59,18 +59,25 @@ def solve_lap(
         raise ValueError(f"Input tensor must be 2D or 3D, got {cost_matrix.dim()}D")
     B, R, C = cost_matrix.shape
     solve_device = torch.device(device) if device is not None else cost_matrix.device
+    if solve_device.type != "cuda":
+        raise ValueError(f"device must be a CUDA device, got {solve_device!r}")
 
-    def sizes(n, full):
-        if n is None:
-            n = full
-        if isinstance(n, int):
-            return torch.full((B,), n, dtype=torch.long, device=solve_device)
-        return n.reshape(B).to(solve_device)
+    def parse_size(n, full, name):  # -> ([B] tensor or None, size used without a tensor)
+        if n is None or (isinstance(n, int) and not isinstance(n, bool)):
+            return None, full if n is None else n
+        if isinstance(n, torch.Tensor) and not (n.is_floating_point() or n.dtype == torch.bool):
+            return n.reshape(B).to(solve_device), full
+        got = n.dtype if isinstance(n, torch.Tensor) else type(n).__name__
+        raise TypeError(f"{name} must be an int, an integer tensor or None, got {got}")
+
+    nr_tensor, nr_const = parse_size(n_rows, R, "n_rows")
+    nc_tensor, nc_const = parse_size(n_cols, C, "n_cols")
 
     with torch.cuda.device(solve_device):
         assignments = torch_lap_cuda_lib.solve_lap(
-            cost_matrix.to(solve_device), sizes(n_rows, R), sizes(n_cols, C), threads_per_problem,
-            transposed_copy, {"auto": 0, "double": 1, "single": 2}[precision],
+            cost_matrix.to(solve_device), nr_tensor, nc_tensor, nr_const, nc_const,
+            threads_per_problem, transposed_copy,
+            {"auto": 0, "double": 1, "single": 2}[precision],
         )
     assignments = assignments.to(cost_matrix.device)
     return assignments.squeeze(0) if squeeze else assignments

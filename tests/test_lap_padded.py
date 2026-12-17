@@ -170,3 +170,58 @@ def test_reproducible(dtype):
     first = solve_lap(cost, n_rows, n_cols)
     for _ in range(10):
         assert torch.equal(solve_lap(cost, n_rows, n_cols), first)
+
+
+def test_empty_dimensions():
+    for shape in [(0, 4, 4), (2, 0, 4), (2, 4, 0)]:
+        c = torch.empty(shape, device="cuda", dtype=torch.float32)
+        r = solve_lap(c)
+        assert r.shape == shape[:2] and r.dtype == torch.int64
+        if r.numel():
+            assert (r == -1).all()
+    c = torch.randn(3, 5, 6, device="cuda")
+    assert (solve_lap(c, 0, 6) == -1).all()
+    assert (solve_lap(c, 5, 0) == -1).all()
+
+
+def test_48kb_smem_boundary():
+    # N=2450 float32 has dynamic smem near 48KB; total smem (dynamic + static) exceeds 48KB
+    c = torch.randn(1, 2450, 2450, device="cuda", dtype=torch.float32)
+    r = solve_lap(c)
+    assert r.shape == (1, 2450)
+    assert torch.equal(r[0].sort().values, torch.arange(2450, device="cuda"))
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32, torch.float64])
+def test_signed_zero_and_inf_entries(dtype):
+    # -0.0 must compare equal to +0.0 (lowest column index wins)
+    c_zero = torch.tensor([[[0.0, -0.0], [0.0, 0.0]]], device="cuda", dtype=dtype)
+    assert solve_lap(c_zero)[0].tolist() == [0, 1]
+
+    # Partially +inf feasible matrix (some rows have only one finite entry, so 2nd min is +inf)
+    inf = float("inf")
+    c_part = torch.tensor([[[1.0, inf, inf], [2.0, 3.0, inf], [inf, 4.0, 5.0]]], device="cuda", dtype=dtype)
+    assert solve_lap(c_part)[0].tolist() == [0, 1, 2]
+
+    # Infeasible matrix (a column of all +inf in a square problem) -> all -1
+    c_inf = torch.tensor([[[1.0, inf], [2.0, inf]]], device="cuda", dtype=dtype)
+    assert solve_lap(c_inf)[0].tolist() == [-1, -1]
+
+
+def test_large_batch_transposed_copy():
+    # Exercises B > 65535 with nc < nr (transposed_copy grid.x = B)
+    B = 70000
+    c = torch.tensor([[1.0], [0.0]], device="cuda").expand(B, 2, 1).contiguous()
+    r = solve_lap(c)
+    assert r.shape == (B, 2)
+    assert (r[:, 0] == -1).all() and (r[:, 1] == 0).all()
+
+
+def test_invalid_device_and_size_types():
+    c = torch.randn(2, 4, 4, device="cuda")
+    with pytest.raises(ValueError, match="CUDA"):
+        solve_lap(c, device="cpu")
+    with pytest.raises(TypeError):
+        solve_lap(c, n_rows=torch.tensor([4.0, 4.0], device="cuda"))
+    with pytest.raises(TypeError):
+        solve_lap(c, n_rows=True)

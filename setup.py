@@ -58,6 +58,10 @@ ext_modules = []
 print("\n\ntorch.__version__  = {}\n\n".format(torch.__version__))
 
 check_if_cuda_home_none("torch_lap_cuda")
+if CUDA_HOME is None:
+    raise RuntimeError(
+        "CUDA_HOME is not set and nvcc was not found; cannot build CUDA extension."
+    )
 nvcc_flags = []
 
 _, bare_metal_version = get_cuda_bare_metal_version(CUDA_HOME)
@@ -68,27 +72,24 @@ if bare_metal_version < Version("11.0"):
     )
 
 
-nvcc_flags.append("-gencode")
-nvcc_flags.append(f"arch=compute_{75},code=sm_{75}")
-for arch in cuda_archs():
-    if bare_metal_version >= Version("11.1") and arch == "80":
-        nvcc_flags.append("-gencode")
-        nvcc_flags.append("arch=compute_80,code=sm_80")
-    if bare_metal_version >= Version("11.1") and arch == "86":
-        nvcc_flags.append("-gencode")
-        nvcc_flags.append("arch=compute_86,code=sm_86")
-    if bare_metal_version >= Version("11.8") and arch == "89":
-        nvcc_flags.append("-gencode")
-        nvcc_flags.append("arch=compute_89,code=sm_89")
-    if bare_metal_version >= Version("12.0") and arch == "90":
-        nvcc_flags.append("-gencode")
-        nvcc_flags.append("arch=compute_90,code=sm_90")
-    if bare_metal_version >= Version("12.8") and arch == "100":
-        nvcc_flags.append("-gencode")
-        nvcc_flags.append("arch=compute_100,code=sm_100")
-    elif bare_metal_version >= Version("12.8") and arch == "120":
-        nvcc_flags.append("-gencode")
-        nvcc_flags.append("arch=compute_120,code=sm_120")
+min_cuda_for_arch = {
+    "75": Version("11.0"),
+    "80": Version("11.1"),
+    "86": Version("11.1"),
+    "89": Version("11.8"),
+    "90": Version("12.0"),
+    "100": Version("12.8"),
+    "120": Version("12.8"),
+}
+enabled_archs = [
+    arch for arch in cuda_archs()
+    if arch in min_cuda_for_arch and bare_metal_version >= min_cuda_for_arch[arch]
+]
+for i, arch in enumerate(enabled_archs):
+    nvcc_flags.append("-gencode")
+    # Embed PTX for the highest compiled arch so newer GPUs JIT-compile cleanly.
+    code = f"[sm_{arch},compute_{arch}]" if i == len(enabled_archs) - 1 else f"sm_{arch}"
+    nvcc_flags.append(f"arch=compute_{arch},code={code}")
 
 ext_modules.append(
     CUDAExtension(
@@ -100,7 +101,6 @@ ext_modules.append(
                 [
                     "-O3",
                     "-std=c++17",
-                    "--use_fast_math",
                 ]
                 + nvcc_flags
             ),

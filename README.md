@@ -14,7 +14,7 @@
 
 A fast CUDA implementation of the Linear Assignment Problem (LAP) solver for PyTorch, for batches of cost matrices that stay on the GPU.
 
-The solver is an exact, batched shortest augmenting path algorithm: the algorithm behind `scipy.optimize.linear_sum_assignment` (D. F. Crouse, "On implementing 2D rectangular assignment algorithms", IEEE Transactions on Aerospace and Electronic Systems, 2016), with one CUDA block per problem. One function, `solve_lap`, handles square, rectangular and **padded** cost matrices.
+The solver is an exact, batched shortest augmenting path algorithm: the algorithm behind `scipy.optimize.linear_sum_assignment` (D. F. Crouse, "On implementing 2D rectangular assignment algorithms", IEEE Transactions on Aerospace and Electronic Systems, 2016), with one CUDA block per problem. A Jonker-Volgenant style initialization matches most rows before the search starts. One function, `solve_lap`, handles square, rectangular and **padded** cost matrices.
 
 ## Features
 
@@ -22,7 +22,7 @@ The solver is an exact, batched shortest augmenting path algorithm: the algorith
 - Batched processing support for multiple cost matrices
 - Padded and rectangular problems: each matrix in the batch can have its own number of valid rows and columns
 - Exact: the same optimal total cost as SciPy
-- Faster than the alternatives (SciPy, lapx, LAP1015, torch-linear-assignment) on every batch in the [benchmarks](#benchmarks). On padded batches it is up to 84× faster than SciPy with 16 threads and up to 12× faster than torch-linear-assignment. For a single small problem, CPU solvers can be as fast.
+- Faster than the alternatives (SciPy, lapx, LAP1015, torch-linear-assignment) in every case of the [benchmarks](#benchmarks), from single problems to large batches. On padded batches it is up to 109× faster than SciPy with 16 threads and up to 22× faster than torch-linear-assignment.
 - Asynchronous: no host synchronization, so it does not stall a training loop
 - Seamless integration with PyTorch
 - Supported cost types: `torch.int32, torch.int64, torch.float16, torch.bfloat16, torch.float32, torch.float64`
@@ -171,29 +171,29 @@ Square cost matrices with no padding. float32 costs drawn from a normal distribu
 
 | Problems (B × R × C) | SciPy | SciPy, 16 threads | lapx, 16 threads | lap1015, 16 processes | torch-linear-assignment | `solve_lap` |
 |---|---|---|---|---|---|---|
-| 1 × 64 × 64 | **0.195** | 0.247 | 0.225 | 1.65 | 0.541 | 0.241 |
-| 1 × 256 × 256 | 2.01 | 2.09 | 1.82 | 4.40 | 3.46 | **1.44** |
-| 1 × 512 × 512 | 9.18 | 9.39 | 9.33 | 11.5 | 16.8 | **5.05** |
-| 64 × 64 × 64 | 8.32 | 1.90 | 2.84 | 5.01 | 0.630 | **0.408** |
-| 64 × 256 × 256 | 141 | 12.1 | 14.1 | 22.1 | 4.93 | **2.56** |
-| 64 × 512 × 512 | 614 | 59.3 | 78.3 | 128 | 25.8 | **8.24** |
-| 1024 × 64 × 64 | 116 | 25.3 | 38.1 | 26.9 | 0.730 | **0.542** |
-| 1024 × 256 × 256 | 2278 | 189 | 204 | 368 | 9.61 | **7.11** |
-| 1024 × 512 × 512 | 9808 | 771 | 1070 | 1972 | 56.0 | **33.4** |
+| 1 × 64 × 64 | 0.215 | 0.313 | 0.235 | 1.96 | 0.540 | **0.156** |
+| 1 × 256 × 256 | 2.00 | 2.07 | 1.81 | 4.50 | 3.46 | **0.537** |
+| 1 × 512 × 512 | 9.25 | 9.30 | 16.3 | 11.7 | 16.8 | **1.84** |
+| 64 × 64 × 64 | 8.31 | 1.92 | 2.80 | 4.97 | 0.637 | **0.279** |
+| 64 × 256 × 256 | 138 | 12.7 | 17.3 | 22.1 | 4.94 | **1.23** |
+| 64 × 512 × 512 | 609 | 60.0 | 87.0 | 128 | 25.8 | **3.56** |
+| 1024 × 64 × 64 | 129 | 25.3 | 39.5 | 27.5 | 0.732 | **0.371** |
+| 1024 × 256 × 256 | 2257 | 191 | 207 | 331 | 9.51 | **3.43** |
+| 1024 × 512 × 512 | 9888 | 783 | 1082 | 1999 | 55.8 | **19.8** |
 
 int32 costs drawn uniformly from 0–1023:
 
 | Problems (B × R × C) | SciPy | SciPy, 16 threads | lapx, 16 threads | lap1015, 16 processes | torch-linear-assignment | `solve_lap` |
 |---|---|---|---|---|---|---|
-| 1 × 64 × 64 | **0.194** | 0.233 | 0.206 | 1.74 | 0.513 | 0.238 |
-| 1 × 256 × 256 | 2.49 | 2.59 | **0.737** | 5.49 | 4.47 | 1.24 |
-| 1 × 512 × 512 | 8.14 | 8.20 | **2.24** | 13.7 | 13.2 | 2.47 |
-| 64 × 64 × 64 | 8.56 | 1.99 | 2.89 | 4.90 | 0.709 | **0.368** |
-| 64 × 256 × 256 | 145 | 13.3 | 5.65 | 23.0 | 4.56 | **1.47** |
-| 64 × 512 × 512 | 605 | 61.7 | 28.0 | 126 | 21.2 | **4.45** |
-| 1024 × 64 × 64 | 136 | 25.6 | 39.7 | 26.9 | 0.763 | **0.510** |
-| 1024 × 256 × 256 | 2384 | 202 | 112 | 380 | 10.1 | **5.89** |
-| 1024 × 512 × 512 | 9574 | 779 | 345 | 2045 | 52.0 | **23.5** |
+| 1 × 64 × 64 | 0.180 | 0.299 | 0.209 | 1.91 | 0.511 | **0.166** |
+| 1 × 256 × 256 | 2.49 | 2.62 | 0.743 | 5.54 | 4.45 | **0.675** |
+| 1 × 512 × 512 | 8.09 | 8.19 | 2.26 | 13.7 | 13.2 | **1.54** |
+| 64 × 64 × 64 | 8.56 | 2.02 | 2.96 | 5.08 | 0.698 | **0.290** |
+| 64 × 256 × 256 | 144 | 12.8 | 5.43 | 21.9 | 4.54 | **1.02** |
+| 64 × 512 × 512 | 586 | 53.7 | 23.7 | 111 | 21.2 | **2.81** |
+| 1024 × 64 × 64 | 136 | 25.0 | 38.9 | 26.3 | 0.755 | **0.412** |
+| 1024 × 256 × 256 | 2365 | 193 | 106 | 345 | 10.2 | **3.65** |
+| 1024 × 512 × 512 | 9638 | 743 | 303 | 2049 | 52.7 | **14.4** |
 
 ### Padded and rectangular problems
 
@@ -201,11 +201,11 @@ float32 normal costs with `NaN` padding. Every row is valid. The valid columns p
 
 | Problems (B × R × C) | SciPy | SciPy, 16 threads | lapx, 16 threads | lap1015, 16 processes | torch-linear-assignment | `solve_lap` |
 |---|---|---|---|---|---|---|
-| 2560 × 150 × 150 | 481 | 125 | 228 | 311 | 10.2 | **1.48** |
-| 16 × 512 × 512 | 54.1 | 12.4 | 24.2 | 34.1 | 29.1 | **3.02** |
-| 128 × 512 × 512 | 406 | 54.5 | 134 | 199 | 35.6 | **2.92** |
-| 512 × 512 × 512 | 1759 | 199 | 482 | 690 | 47.8 | **8.91** |
-| 2048 × 512 × 512 | 6986 | 760 | 1858 | 2981 | 112 | **11.4** |
+| 2560 × 150 × 150 | 485 | 121 | 232 | 294 | 10.3 | **1.32** |
+| 16 × 512 × 512 | 54.4 | 12.3 | 24.2 | 36.0 | 29.1 | **1.35** |
+| 128 × 512 × 512 | 407 | 54.5 | 129 | 189 | 35.8 | **1.59** |
+| 512 × 512 × 512 | 1813 | 196 | 478 | 684 | 47.4 | **4.78** |
+| 2048 × 512 × 512 | 7045 | 759 | 1851 | 2876 | 110 | **6.98** |
 
 ### Running the benchmark
 
