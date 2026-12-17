@@ -3,7 +3,9 @@ name: Publish Python Package
 on:
   release:
     types: [published]
-  workflow_dispatch: # build and test-compile only; publishing needs a release
+  pull_request: # build and test-compile only; publishing needs a release
+    branches: [master]
+  workflow_dispatch: # same; the "Run workflow" button appears once this is on master
 
 permissions:
   contents: read
