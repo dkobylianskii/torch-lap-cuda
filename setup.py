@@ -1,15 +1,13 @@
-import sys
+import ast
 import functools
-import warnings
 import os
 import re
-import ast
-from pathlib import Path
-from packaging.version import parse, Version
-import platform
-
-from setuptools import setup, find_packages
 import subprocess
+import warnings
+from pathlib import Path
+
+from packaging.version import Version, parse
+from setuptools import find_packages, setup
 
 import torch
 from torch.utils.cpp_extension import (
@@ -19,26 +17,12 @@ from torch.utils.cpp_extension import (
 )
 
 
-with open("README.md", "r", encoding="utf-8") as fh:
-    long_description = fh.read()
-
 this_dir = os.path.dirname(os.path.abspath(__file__))
-PACKAGE_NAME = "torch_lap_cuda"
 
 
 @functools.lru_cache(maxsize=None)
 def cuda_archs() -> str:
     return os.getenv("torch_lap_cuda_ARCHS", "75;80;86;89;90;100;120").split(";")
-
-
-def get_platform():
-    """
-    Returns the platform name as used in wheel filenames.
-    """
-    if sys.platform.startswith("linux"):
-        return f"linux_{platform.uname().machine}"
-    else:
-        raise ValueError("Unsupported platform: {}".format(sys.platform))
 
 
 def get_cuda_bare_metal_version(cuda_dir):
@@ -69,12 +53,9 @@ def append_nvcc_threads(nvcc_extra_args):
     return nvcc_extra_args + ["--threads", nvcc_threads]
 
 
-cmdclass = {}
 ext_modules = []
 
 print("\n\ntorch.__version__  = {}\n\n".format(torch.__version__))
-TORCH_MAJOR = int(torch.__version__.split(".")[0])
-TORCH_MINOR = int(torch.__version__.split(".")[1])
 
 check_if_cuda_home_none("torch_lap_cuda")
 nvcc_flags = []
@@ -143,37 +124,8 @@ def get_package_version():
 
 
 setup(
-    name=PACKAGE_NAME,
     version=get_package_version(),
-    packages=find_packages(
-        exclude=(
-            "build",
-            "csrc",
-            "tests",
-            "dist",
-            "docs",
-            "torch_lap_cuda.egg-info",
-        )
-    ),
-    author="Dmitrii Kobylianskii, Clinton Ansun Mo",
-    author_email="kobad2@gmail.com, clinton.mo@weblab.t.u-tokyo.ac.jp",
-    description="Exact batched GPU linear assignment solver for PyTorch, for padded and rectangular cost matrices.",
-    long_description=long_description,
-    long_description_content_type="text/markdown",
-    classifiers=[
-        "Programming Language :: Python :: 3",
-        "License :: OSI Approved :: BSD License",
-        "Operating System :: Unix",
-    ],
+    packages=find_packages(include=["torch_lap_cuda"]),
     ext_modules=ext_modules,
-    python_requires=">=3.9",
-    install_requires=[
-        "torch",
-    ],
-    setup_requires=[
-        "packaging",
-        "psutil",
-        "ninja",
-    ],
     cmdclass={"build_ext": BuildExtension},
 )

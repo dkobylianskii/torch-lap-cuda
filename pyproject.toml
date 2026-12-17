@@ -1,6 +1,6 @@
 [project]
 name = "torch_lap_cuda"
-dynamic = ["version", "dependencies"]
+dynamic = ["version"]
 authors = [
   { name="Dmitrii Kobylianskii", email="kobad2@gmail.com" },
   { name="Clinton Ansun Mo", email="clinton.mo@weblab.t.u-tokyo.ac.jp"}
@@ -8,14 +8,17 @@ authors = [
 description = "Exact batched GPU linear assignment solver for PyTorch, for padded and rectangular cost matrices."
 readme = "README.md"
 requires-python = ">=3.9"
+dependencies = ["torch>=2.3"]
+keywords = ["machine learning", "linear assignment problem", "lap", "cuda", "torch"]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "Operating System :: OS Independent",
+    "Operating System :: POSIX :: Linux",
 ]
-license = {file = 'LICENSE'}
+license = "MIT"
+license-files = ["LICENSE"]
 
 [build-system]
-requires = ["setuptools >= 77.0.3", "torch >= 1.12.0"]
+requires = ["setuptools >= 77.0.3", "packaging", "torch >= 2.3"]
 build-backend = "setuptools.build_meta"
 
 [project.urls]
